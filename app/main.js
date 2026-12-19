@@ -171,21 +171,27 @@ function header(page) {
   $('header').innerHTML =
     `<div class="bar"><a href="#build" class="word"><img src="/icon.svg" alt="">ProofLink</a><nav>${tabs.map(([p, i, t]) => `<a href="#${p}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('')}</nav><div class="tools">${button('help', icon('circle-help'), 'quiet sq', 'aria-label="How it works"')}${button('status', '<b class="dot"></b> ' + (online ? 'Web workspace' : 'Local workspace'), 'workspace', 'aria-label="Workspace settings"')}</div></div>`
 }
+const neededSlots = (r) => Math.max(0, r.required - (session?.proofs?.length || 0))
 const ready = (r) =>
-  config.appId &&
-  (!config.consumed || session?.proofs?.length) &&
-  (!config.followUp ||
-    (r.days === 14 && r.rules.length === 1 && r.rules[0].op === '>=' && r.rules[0].value === 1)) &&
-  r.rules.every((x) => config.providers[x.source])
-const pending = (source) => config.consumed || !config.providers?.[source]
-const setupNote = (r) =>
-  config.consumed
-    ? 'No further live attempts are available.'
-    : r.rules.some((x) => x.source === 'okx' && pending('okx'))
+  Boolean(config.appId) &&
+  Number.isSafeInteger(config.remaining) &&
+  config.remaining >= neededSlots(r) &&
+  r.rules.every((x) => config.providers?.[x.source])
+const pending = (source) => !config.providers?.[source] || config.remaining < 1
+const setupNote = (r) => {
+  const needed = neededSlots(r)
+  if (config.appId && Number.isSafeInteger(config.remaining) && config.remaining < needed)
+    return config.nextAvailableAt
+      ? `The daily allowance cannot complete this request. A slot opens ${new Date(config.nextAvailableAt).toLocaleString()}.`
+      : 'The daily allowance cannot complete this request yet. Try again after more signing slots are available.'
+  if (r.rules.some((x) => !config.providers?.[x.source]))
+    return r.rules.some((x) => x.source === 'okx')
       ? 'OKX receipt checks are available. Live issuance has not been enabled.'
-      : online
-        ? 'Live issuance is off. Existing ProofLink receipts can be checked on this device.'
-        : 'Live issuance needs dedicated Primus settings for all selected sources.'
+      : 'Live issuance is unavailable for one or more selected sources.'
+  return online
+    ? 'Live issuance is off. Existing ProofLink receipts can be checked on this device.'
+    : 'Live issuance needs dedicated Primus settings for all selected sources.'
+}
 const active = (r) => !r.closed && Date.now() < r.expires
 const mode = (r) =>
   r.rules.length === 1
@@ -375,8 +381,11 @@ async function prove(source) {
     }
     const s = session
     // A hosted reservation can be spent even if the dialog is dismissed during signing.
-    if (config.hosted) config.consumed = true
     const { signed } = await api('link/' + r.id + '/sign', { nonce: s.nonce, source })
+    if (Number.isSafeInteger(config.remaining) && config.remaining > 0) {
+      config.remaining--
+      config.consumed = config.remaining === 0
+    }
     if (!valid()) return
     if (Date.now() >= s.expires || !active(r))
       throw new ProofError('This verification window has expired.')
@@ -387,6 +396,11 @@ async function prove(source) {
     s.proofs.push({ source, proof })
     dialog.close()
   } catch (error) {
+    if (online) {
+      try {
+        config = await api('config')
+      } catch {}
+    }
     if (valid())
       modal(
         'No proof added',
@@ -551,13 +565,13 @@ async function act(action, el) {
         online ? 'Web workspace' : 'Local workspace',
         `<p>${online ? 'Requests are stored privately. Anyone with a link can read its contents.' : 'Requests stay on this computer.'} Only the browser that created a request can manage it.</p><p>${
           config.consumed
-            ? 'No further live attempts are available.'
+            ? `The signing allowance is used. The next slot opens ${config.nextAvailableAt ? new Date(config.nextAvailableAt).toLocaleString() : 'after the rolling 24-hour window'}.`
             : config.appId
               ? 'Issuer configured for ' +
                 Object.keys(config.providers)
                   .map((s) => sources[s][0])
                   .join(', ') +
-                '.'
+                `. ${config.remaining} of ${config.limit} signing slots remain in the rolling 24-hour window. Failed or cancelled attempts may use a slot.`
               : 'Live issuance is off. The host needs ProofLink credentials, reviewed templates and a signing budget. You can still build links and check existing signatures.'
         }</p><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://dev.primuslabs.xyz/">Open Primus Dev Hub ${icon('external-link')}</a>`,
       )
@@ -684,7 +698,7 @@ async function act(action, el) {
       if (!busy)
         modal(
           'Prove with ' + sources[i][0],
-          `<p>${requirement(current.rules.find((x) => x.source === i))}</p>${config.followUp ? '<p><strong>One attempt remaining.</strong> Sign in to Binance in this Chrome profile before continuing. A cancelled or failed check uses this attempt.</p>' : ''}<p>Primus will check your signed-in account through its browser extension. This can use the issuer’s quota. Only a passing condition can be shared.</p>${button('start-' + i, 'Continue to Primus', 'primary')}`,
+          `<p>${requirement(current.rules.find((x) => x.source === i))}</p><p>Primus will check your signed-in account through its browser extension. This uses one signing slot and may consume the issuer’s quota, including if the attempt fails or is cancelled. Only a passing condition can be shared.</p>${button('start-' + i, 'Continue to Primus', 'primary')}`,
         )
       break
     case 'start':
@@ -754,13 +768,23 @@ async function route() {
         }
       } else await receipt(id)
     } else {
-      if (page === 'binance' && config.appId && !config.consumed)
+      if (page === 'binance' && config.appId && config.providers?.binance)
         draft = {
           name: 'Binance spot volume',
           days: 14,
           required: 1,
           rules: [{ source: 'binance', value: 1, op: '>=' }],
         }
+      else if (v === 1 && config.appId && !draft.rules.every((x) => config.providers?.[x.source])) {
+        const source = Object.keys(config.providers)[0]
+        if (source)
+          draft = {
+            name: sources[source][0] + ' spot volume',
+            days: 14,
+            required: 1,
+            rules: [{ source, value: 1000, op: '>' }],
+          }
+      }
       builder()
     }
   } catch {

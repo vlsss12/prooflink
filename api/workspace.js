@@ -1,11 +1,36 @@
 import { randomBytes } from 'node:crypto'
 import { dispatch, WorkspaceError, ownerKey } from '../lib/workspace.js'
 import { privateStore } from '../lib/storage.js'
+import { catalog } from '../app/catalog.js'
+import { validateProvider } from '../app/rules.js'
 
 async function getIssuer(env) {
-  // Public deployments never receive signing rights. The preview has a single lifetime pilot.
-  if (env.VERCEL_ENV !== 'preview' || !env.PROOFLINK_APP_ID || !env.PROOFLINK_APP_SECRET)
+  // Keep all previews non-signing. Production signing is enabled only when its
+  // dedicated credentials, reviewed catalog and explicit daily budget validate.
+  if (env.VERCEL_ENV !== 'production' || !env.PROOFLINK_APP_ID || !env.PROOFLINK_APP_SECRET)
     return null
+  let selected
+  try {
+    selected = JSON.parse(env.PROOFLINK_TEMPLATES || '[]')
+  } catch {
+    return null
+  }
+  if (
+    !Array.isArray(selected) ||
+    !selected.length ||
+    selected.length > 4 ||
+    selected.some((s) => typeof s !== 'string') ||
+    new Set(selected).size !== selected.length
+  )
+    return null
+  const limit = Number(env.PROOFLINK_MAX_SIGNS)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) return null
+  let providers
+  try {
+    providers = Object.fromEntries(selected.map((source) => [source, validateProvider(source, catalog[source])]))
+  } catch {
+    return null
+  }
   const { PrimusZKTLS } = await import('@primuslabs/zktls-js-sdk')
   const { Wallet } = await import('ethers')
   const appId = env.PROOFLINK_APP_ID.trim()
@@ -16,6 +41,8 @@ async function getIssuer(env) {
   await sdk.init(appId, secret, { env: 'production' })
   return {
     appId,
+    providers,
+    limit,
     sdk,
     sign: (...args) => sdk.sign(sdk.generateRequestParams(...args).toJsonString()),
   }

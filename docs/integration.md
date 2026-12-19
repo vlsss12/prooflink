@@ -24,7 +24,7 @@ sequenceDiagram
     end
 ```
 
-The lower branch describes the intended live flow. The private Binance check reached signature verification but did not return a confirmed comparison. No issuance occurs on page load.
+The hosted Binance flow completed with a signed 30-day spot volume comparison. After the recipient submitted the result, ProofLink stored the receipt and displayed **Verified at submission**. The receipt URL and account information are intentionally omitted. Bybit, Bitget and OKX are configured for issuance but have no confirmed live receipt yet. No issuance occurs on page load.
 
 ## Public template references
 
@@ -37,7 +37,7 @@ The [Templates Market](https://dev.primuslabs.xyz/marketplace/templatesMarket) p
 | Bybit   | [30-Day Spot Trading Volume](https://dev.primuslabs.xyz/marketplace/templatesMarket/detail?templateId=47be447c-c346-4b99-a837-5954a26c517d) | `spot_txn_volum` | `$.result.vip_info.spot_txn_volum`              |
 | OKX     | [Spot 30-Day Trade Volume](https://dev.primuslabs.xyz/marketplace/templatesMarket/detail?templateId=ec4cabe8-1376-4ca6-946e-431e9d719d4b)   | `currentVolume`  | `$.data.requirements[1].currentVolume`          |
 
-The OKX market entry uses a query pattern. Receipt verification accepts the exact HTTPS path with no query, a 13-digit timestamp or a single `t` parameter holding that timestamp. Other query strings and literal wildcard patterns are rejected. This acceptance rule has only been tested offline. Hosted OKX issuance is disabled.
+The OKX market entry uses a query pattern. Receipt verification accepts the exact HTTPS path with no query, a 13-digit timestamp or a single `t` parameter holding that timestamp. Other query strings and literal wildcard patterns are rejected. This acceptance rule has only been tested offline. Hosted OKX issuance is enabled.
 
 ## Hosted workspace
 
@@ -45,19 +45,20 @@ The OKX market entry uses a query pattern. Receipt verification accepts the exac
 
 The [hosted API](../api/workspace.js) stores records under separate preview and production prefixes in a private Vercel Blob store. Grant the project OIDC access and set `BLOB_STORE_ID`. Static Blob credentials are rejected. Updates use conditional writes. The [workspace tests](../test/workspace.test.mjs) cover access and concurrent attempts.
 
-The public site cannot issue a challenge. The protected pilot had two separate single-use Binance reservations, both spent. The second required an existing first reservation and a server-selected follow-up mode. The public release does not enable that mode. A create-only reservation is made before signing and survives application restarts and redeployments. Failures and cancellations can consume the reservation. There are no automatic retries. Never enable the pilot on an unprotected preview.
+Production issuance stays disabled until the complete configuration below is present and valid. Preview deployments never receive signing rights. Each attempted signature reserves a slot in a private, workspace-wide rolling 24-hour budget before the SDK signs. The reservation survives cold starts and redeployments; failed and cancelled attempts consume it. There are no automatic retries. Budget updates use conditional writes so concurrent requests cannot exceed the configured limit.
 
-## Local issuer configuration
+## Issuer configuration
 
 The default is a local preview. To evaluate live issuance, first check the selected template's current method, comparison support, units, rounding, request URL and response shape in Dev Hub. The builder assumes USD. Confirm the exchange's denomination and 30-day window before relying on a threshold. Confirm quota and pricing with the operator before starting a live check.
 
-Create `.local/templates.json` with a JSON array of reviewed source names. For example, `["binance"]` selects the public Binance template. The issuer requires **all** selected sources to be present. Set these variables only in the server environment and restart the workspace.
+For local use, create `.local/templates.json` with a JSON array of reviewed source names. For Vercel Production, set `PROOFLINK_TEMPLATES` to the same JSON array, for example `["binance"]`. The issuer requires **all** sources selected in a request to be in this fixed allowlist. Store these values only as server-side Production environment variables.
 
 | Variable               | Purpose                                                                                                  |
 | ---------------------- | -------------------------------------------------------------------------------------------------------- |
 | `PROOFLINK_APP_ID`     | Dedicated DApp identifier used by the server and browser SDK.                                            |
 | `PROOFLINK_APP_SECRET` | Dedicated server-side signing credential. Never put it into a browser bundle, draft, issue or commit.    |
 | `PROOFLINK_MAX_SIGNS`  | Explicit positive integer limiting request signatures across this workspace in a rolling 24-hour window. |
+| `PROOFLINK_TEMPLATES`  | JSON array of reviewed source names, such as `["binance"]`; required by the hosted Production issuer.   |
 
 An attempted signature reserves a slot before signing. A failed or cancelled attempt can consume a slot. This counter does not enforce a monetary spending limit. The recipient needs a supported Primus extension and a signed-in exchange account. The browser asks before starting a check and requires a separate submission action.
 
@@ -83,7 +84,7 @@ ProofLink uses `@primuslabs/zktls-js-sdk` 0.3.15. The server generates one compa
 
 The server binds to loopback. A browser cookie controls the creator's request list. Clearing it removes management access in that browser. Requests, sessions, signing counters and accepted receipts persist in `.local/links.sqlite`. The file is not encrypted by this application. Keep the workspace private. Anyone able to open a receipt link can see signed passing statements and their source, condition, timestamps and binding. Do not put private identifiers in titles.
 
-Before enabling public issuance, define access, abuse prevention, retention and cost controls. Before widening access, test a real allowed comparison and a rejected comparison per source with consent. Check only the minimum signed fields. Do not weaken signature or source checks to accommodate unexpected responses.
+Review access, retention and abuse controls before increasing the hosted signing limit. Before widening access, test a real allowed comparison and a rejected comparison per source with consent. Check only the minimum signed fields. Do not weaken signature or source checks to accommodate unexpected responses.
 
 ## Review references
 

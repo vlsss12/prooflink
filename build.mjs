@@ -1,4 +1,5 @@
-import { build } from 'esbuild'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { copyFileSync, mkdirSync } from 'node:fs'
 mkdirSync('dist', { recursive: true })
 for (const [file, name] of Object.entries({
@@ -10,14 +11,7 @@ for (const [file, name] of Object.entries({
     'manrope.woff2',
 }))
   copyFileSync(file, 'dist/' + name)
-await build({
-  entryPoints: ['app/main.js'],
-  outdir: 'dist',
-  bundle: true,
-  splitting: true,
-  format: 'esm',
-  minify: true,
-  target: 'es2022',
-  drop: ['console'],
-  define: { 'process.env.NODE_ENV': '"production"' },
-})
+execFileSync(fileURLToPath(new URL('./node_modules/.bin/esbuild', import.meta.url)), [
+  'app/main.js', '--bundle', '--splitting', '--format=esm', '--outdir=dist',
+  '--minify', '--target=es2022', '--drop:console', '--define:process.env.NODE_ENV="production"',
+], { stdio: 'inherit' })

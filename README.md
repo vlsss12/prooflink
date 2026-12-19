@@ -5,9 +5,24 @@
 
 [![ProofLink request builder with two exchange conditions and a live preview](docs/builder.png)](docs/builder.png)
 
-Imagine inviting traders to a community. You need to know whether a participant exceeded a 30-day spot volume threshold. You have no reason to collect their order history or exact trading volume. ProofLink lets you define that question, preview it from the recipient's perspective and check the evidence against the original request.
+## How it works
 
-**Release status** · The [hosted builder](https://prooflink-ashen.vercel.app/) creates shareable links with a default lifetime of 14 days. [Verify proof](https://prooflink-ashen.vercel.app/#verify) reads files on your device. Public issuance is disabled. The private Binance pilot returned a valid Primus signature and no explicit comparison result. ProofLink recorded no passing receipt. The screenshot shows a draft.
+Create a link asking whether someone meets a 30-day spot trading volume threshold. The recipient signs in on the exchange and approves a comparison in the Primus extension. ProofLink checks the signed result in the browser and again on the server when the recipient chooses to share it.
+
+[Create a request](https://prooflink-ashen.vercel.app/#build) · [Try Binance](https://prooflink-ashen.vercel.app/#binance) · [Verify a file locally](https://prooflink-ashen.vercel.app/#verify) · [Integration guide](docs/integration.md)
+
+## Production coverage
+
+| Exchange | Issuance | End-to-end evidence |
+| --- | --- | --- |
+| Binance | Enabled | A live signed comparison passed and the server recorded a receipt |
+| Bybit | Enabled | Live receipt pending verification |
+| Bitget | Enabled | Live receipt pending verification |
+| OKX | Enabled | Live receipt pending verification |
+
+Links default to 14 days. The hosted workspace shares five signing attempts across all users in a rolling 24-hour window. A failed or cancelled check can use an attempt. Opening a link does not start a check.
+
+Anyone with a receipt link can see the signed condition and timestamps. The exact trading volume stays private. The screenshot above shows the builder.
 
 ## Try it locally
 
@@ -41,7 +56,7 @@ For a local workspace, links and QR codes refer to the running local server. Hos
 
 ## Integration status
 
-The public [template catalog](app/catalog.js) records four entries from the [Primus Dev Hub](https://dev.primuslabs.xyz/). The protected pilot used two separately authorized Binance reservations. Both are spent. A request link can check a ProofLink export against its original settings on the recipient’s device. Bitget, Bybit and OKX remain available for drafts. For OKX receipts the checker enforces the template path and accepts only an optional numeric timestamp.
+The [Primus SDK](https://github.com/primus-labs/zktls-js-sdk) integration supports a production issuer when the host explicitly configures the reviewed template allowlist, dedicated DApp credentials and a rolling signing budget. Production signing is off until all three are configured. Preview deployments cannot issue. The catalog contains four Dev Hub templates; the host can enable a smaller subset. Each signing attempt reserves a workspace-wide slot before contacting Primus; failed and cancelled attempts consume that slot. A request link can check a ProofLink export against its original settings on the recipient’s device. The app does not trade, request exchange passwords, or establish identity or account ownership.
 
 Read the [integration notes](docs/integration.md) for the exact fields, supported response shape, local configuration and remaining checks. This independent project has no official endorsement from Primus or the exchanges.
 

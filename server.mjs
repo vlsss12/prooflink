@@ -134,7 +134,22 @@ export async function makeServer({
         }
         if (!body || typeof body !== 'object') fail(400, 'Invalid request.')
       }
-      if (url === '/api/config' && !post) return json({ providers, appId: enabled ? appId : null })
+      if (url === '/api/config' && !post) {
+        const issued = enabled
+          ? sql('SELECT created FROM issued WHERE created>? ORDER BY created').all(clock() - 86400000)
+          : []
+        const now = clock()
+        const recent = issued.filter((x) => x.created <= now)
+        const used = recent.length
+        return json({
+          providers,
+          appId: enabled ? appId : null,
+          limit: enabled ? limit : 0,
+          remaining: enabled ? Math.max(0, limit - used) : 0,
+          consumed: enabled && used >= limit,
+          nextAvailableAt: enabled && used >= limit ? recent[0]?.created + 86400000 : null,
+        })
+      }
       if (url === '/api/links') {
         if (!post)
           return json(
@@ -199,10 +214,18 @@ export async function makeServer({
         const additionParams = await binding(r, s.nonce, rule.source)
         session(s.nonce, key, owner)
         link(key, true)
-        if (sql('SELECT COUNT(*) n FROM issued WHERE created>?').get(clock() - 86400000).n >= limit)
+        const now = clock()
+        const used = sql('SELECT COUNT(*) n FROM issued WHERE created>? AND created<=?').get(
+          now - 86400000,
+          now,
+        ).n
+        const issuedForSession = sql('SELECT COUNT(*) n FROM issued WHERE nonce=?').get(s.nonce).n
+        if (limit - used < r.required - issuedForSession)
+          fail(429, 'The daily allowance cannot complete this request.')
+        if (used >= limit)
           fail(429, 'This workspace has reached its daily signing limit.')
         if (
-          !sql('INSERT OR IGNORE INTO issued VALUES(?,?,?)').run(s.nonce, rule.source, clock())
+          !sql('INSERT OR IGNORE INTO issued VALUES(?,?,?)').run(s.nonce, rule.source, now)
             .changes
         )
           fail(409, 'Already requested in this session.')
