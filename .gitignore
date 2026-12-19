@@ -12,3 +12,4 @@ test/*.webp
 *.local.json
 playwright-report/
 test-results/
+.vercel
