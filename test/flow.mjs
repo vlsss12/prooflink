@@ -37,6 +37,8 @@ try {
       )
     await page.goto(url)
     await see('Create a proof request')
+    assert.equal(await page.locator('#expiry').inputValue(), '14')
+    await see('Expires in 14 days')
     await page.evaluate(() => document.fonts.ready)
     assert.equal(
       await page
@@ -57,6 +59,7 @@ try {
     const download = page.waitForEvent('download')
     await act('exportTemplate')
     const draft = JSON.parse(readFileSync(await (await download).path(), 'utf8'))
+    assert.equal(draft.draft.days, 14)
     assert.deepEqual(Object.keys(draft.draft).sort(), ['days', 'name', 'required', 'rules'])
     const file = page.locator('#draft-file')
     await file.setInputFiles({

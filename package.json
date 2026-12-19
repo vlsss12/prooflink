@@ -18,6 +18,7 @@
   "dependencies": {
     "@fontsource-variable/manrope": "5.2.6",
     "@primuslabs/zktls-js-sdk": "0.3.15",
+    "@vercel/blob": "3.0.0",
     "ethers": "5.8.0",
     "lucide": "0.468.0",
     "qrcode": "1.5.3"

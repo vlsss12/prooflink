@@ -51,8 +51,8 @@ export function validateProvider(source, p) {
     official && p && Object.keys(official).every((k) => official[k] === p[k]),
     'Unknown marketplace configuration.',
   )
-  check(!official.url.includes('*'), 'A variable request URL requires further review.')
-  const url = new URL(p.url),
+  // Dev Hub publishes a query pattern for OKX. Never treat a catalog pattern as a signed URL.
+  const url = new URL(source === 'okx' ? p.url.slice(0, -3) : p.url),
     domain = sources[source][1]
   check(
     url.protocol === 'https:' &&
@@ -72,7 +72,15 @@ export function validateProvider(source, p) {
     typeof p.template === 'string' &&
       /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(p.template),
   )
-  return { url: url.href, template: p.template, field: p.field, path: p.path }
+  return { url: p.url, template: p.template, field: p.field, path: p.path }
+}
+export function matchesRequestURL(source, url) {
+  const expected = catalog[source]?.url
+  if (!expected || typeof url !== 'string') return false
+  if (source !== 'okx') return url === expected
+  const base = expected.slice(0, -3)
+  // Accept only the precise path and an optional numeric timestamp. Reject all other query data.
+  return url.startsWith(base) && /^(?:\?(?:t=)?[0-9]{13})?$/.test(url.slice(base.length))
 }
 export const conditions = (rule, p) => [
   [{ field: p.field, op: rule.op, value: String(rule.value) }],
@@ -133,7 +141,7 @@ export async function inspect(a, r, s, source, p, now = Date.now()) {
       p &&
       a &&
       a.recipient === recipient &&
-      a.request?.url === p.url &&
+      matchesRequestURL(source, a.request?.url) &&
       a.request.method === 'GET' &&
       a.request.header === '' &&
       a.request.body === '',
@@ -179,7 +187,7 @@ export async function inspect(a, r, s, source, p, now = Date.now()) {
   // Only forward signed fields and the pinned signer. Drop SDK auxiliary data.
   return {
     recipient,
-    request: { url: p.url, method: 'GET', header: '', body: '' },
+    request: { url: a.request.url, method: 'GET', header: '', body: '' },
     reponseResolve: [{ keyName: p.field, parsePath: p.path, parseType: 'json' }],
     data: a.data,
     attConditions: a.attConditions,

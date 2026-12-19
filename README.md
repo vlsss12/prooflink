@@ -1,13 +1,13 @@
 <p align="center"><img src="assets/icon.svg" width="60" alt=""></p>
 <h1 align="center">ProofLink</h1>
 <p align="center"><strong>Ask for a trading threshold. Keep the exact volume private.</strong></p>
-<p align="center">Local developer preview &nbsp; · &nbsp; Primus zkTLS JS SDK &nbsp; · &nbsp; Built by <a href="https://github.com/vlsss12">vlsss12</a></p>
+<p align="center"><a href="https://prooflink-ashen.vercel.app/">Open ProofLink</a> &nbsp; · &nbsp; Primus zkTLS JS SDK &nbsp; · &nbsp; Built by <a href="https://github.com/vlsss12">vlsss12</a></p>
 
 [![ProofLink request builder with two exchange conditions and a live preview](docs/builder.png)](docs/builder.png)
 
 Imagine inviting traders to a community. You need to know whether a participant exceeded a 30-day spot volume threshold. You have no reason to collect their order history or exact trading volume. ProofLink lets you define that question, preview it from the recipient's perspective and check the evidence against the original request.
 
-**Release status** · The builder, local links and file checker run on your computer. Live issuance is disabled by default. No exchange has passed a live end-to-end test in this release. The screenshot shows a draft.
+**Release status** · The [hosted builder](https://prooflink-ashen.vercel.app/) creates shareable links with a default lifetime of 14 days. [Verify proof](https://prooflink-ashen.vercel.app/#verify) reads files on your device. Public issuance is disabled. Live exchange compatibility remains unconfirmed. The screenshot shows a draft.
 
 ## Try it locally
 
@@ -27,7 +27,7 @@ Open [the local workspace](http://127.0.0.1:4217/). You can explore the builder 
 3. Select **Preview request**, then **Create link**. Open the recipient view. The preview will tell you if issuance is unavailable.
 4. In **My requests**, duplicate the policy or close the link. Closing prevents further submissions and preserves previous receipts.
 
-Links and their QR codes refer to the running local server. To move a draft to another machine, use **Templates → Save draft** and **Import draft**. The draft contains the title, rules and expiry setting. It grants no access to the original workspace.
+For a local workspace, links and QR codes refer to the running local server. Hosted links work across devices. Anyone with the link can read its conditions. The creator's browser cookie controls access to the management view. To move a draft to another machine, use **Templates → Save draft** and **Import draft**. The draft contains the title, rules and expiry setting. It grants no access to the original workspace.
 
 ## What gets checked
 
@@ -41,7 +41,7 @@ Links and their QR codes refer to the running local server. To move a draft to a
 
 ## Integration status
 
-The public [template catalog](app/catalog.js) records four entries from the [Primus Dev Hub](https://dev.primuslabs.xyz/). Binance, Bitget and Bybit have fixed request URLs to review for live use. OKX uses a variable request URL and stays preview-only. Selecting it keeps the entire request in preview.
+The public [template catalog](app/catalog.js) records four entries from the [Primus Dev Hub](https://dev.primuslabs.xyz/). The hosted pilot restricts live checks to a single Binance request in a protected deployment with its own server credentials. Bitget, Bybit and OKX remain available for drafts. For OKX receipts the checker enforces the template path and accepts only an optional numeric timestamp.
 
 Read the [integration notes](docs/integration.md) for the exact fields, supported response shape, local configuration and remaining checks. This independent project has no official endorsement from Primus or the exchanges.
 

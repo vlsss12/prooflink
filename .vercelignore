@@ -1,0 +1,11 @@
+.local
+.env*
+.git
+node_modules
+dist
+test
+docs
+tools
+*.sqlite*
+*.log
+README.md

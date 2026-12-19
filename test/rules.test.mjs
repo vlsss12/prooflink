@@ -4,6 +4,7 @@ import { PrimusZKTLS } from '@primuslabs/zktls-js-sdk'
 import { catalog } from '../app/catalog.js'
 import {
   normalize,
+  matchesRequestURL,
   validateProvider,
   conditions,
   binding,
@@ -72,7 +73,7 @@ test('marketplace mappings must match a reviewed fixed URL and field', () => {
   ]) {
     assert.throws(() => validateProvider(rule.source, { ...p, ...patch }))
   }
-  for (const config of [['okx'], ['binance', 'binance'], ['other'], {}])
+  for (const config of [['binance', 'binance'], ['other'], {}])
     assert.throws(() => policies(config))
 })
 test('the installed SDK serializes the intended comparison without signing or starting a task', async () => {
@@ -175,4 +176,22 @@ test('receipt envelopes reject missing checks, repeated sources and invalid timi
   ]) {
     await assert.rejects(verifyReceipt({ ...bundle, ...patch }, sdk), /match/)
   }
+})
+
+test('OKX accepts only the exact market path with a restricted optional timestamp', () => {
+  assert.equal(policies(['okx']).okx.template, catalog.okx.template)
+  const base = 'https://www.okx.com/v3/users/fee/trading-volume-progress'
+  for (const suffix of ['', '?t=1800000000000', '?1800000000000'])
+    assert.equal(matchesRequestURL('okx', base + suffix), true)
+  for (const extra of [
+    '?.*',
+    '?user=42',
+    '?t=1800000000000&more=1',
+    '#foo',
+    '/elsewhere',
+    '?t=abc',
+  ])
+    assert.equal(matchesRequestURL('okx', base + extra), false)
+  assert.equal(matchesRequestURL('okx', base.replace('www.okx.com', 'example.org')), false)
+  assert.equal(matchesRequestURL('binance', catalog.binance.url + '?t=1800000000000'), false)
 })

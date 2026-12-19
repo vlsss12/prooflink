@@ -109,7 +109,18 @@ function modal(title, html) {
   if (!dialog.open) dialog.showModal()
   render()
 }
+const online = location.protocol === 'https:'
 async function api(path, data) {
+  if (online) {
+    const reply = await fetch('/api/workspace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, body: data }),
+    })
+    const result = await reply.json()
+    if (!reply.ok) throw Error(result.error || 'Workspace unavailable.')
+    return result
+  }
   const r = await fetch(
     '/api/' + path,
     data === undefined
@@ -125,7 +136,7 @@ async function api(path, data) {
   return o
 }
 const templates = [
-  ['Trader access', 'Any one of two exchanges', 7, 1, 1000, ['binance', 'bitget']],
+  ['Trader access', 'Any one of two exchanges', 14, 1, 1000, ['binance', 'bitget']],
   ['Multi-exchange trader', 'Two exchanges required', 14, 2, 5000, ['bybit', 'bitget']],
   ['Binance spot volume', 'One volume check', 1, 1, 100, ['binance']],
   ['Trading club', 'Two of four exchanges', 30, 2, 2500, Object.keys(sources)],
@@ -149,13 +160,21 @@ function header(page) {
     ['verify', 'shield-check', 'Verify proof'],
   ]
   $('header').innerHTML =
-    `<div class="bar"><a href="#build" class="word"><img src="/icon.svg" alt="">ProofLink</a><nav>${tabs.map(([p, i, t]) => `<a href="#${p}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('')}</nav><div class="tools">${button('help', icon('circle-help'), 'quiet sq', 'aria-label="How it works"')}${button('status', '<b class="dot"></b> Local workspace', 'workspace', 'aria-label="Local workspace settings"')}</div></div>`
+    `<div class="bar"><a href="#build" class="word"><img src="/icon.svg" alt="">ProofLink</a><nav>${tabs.map(([p, i, t]) => `<a href="#${p}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${t}</a>`).join('')}</nav><div class="tools">${button('help', icon('circle-help'), 'quiet sq', 'aria-label="How it works"')}${button('status', '<b class="dot"></b> ' + (online ? 'Web workspace' : 'Local workspace'), 'workspace', 'aria-label="Workspace settings"')}</div></div>`
 }
-const ready = (r) => config.appId && r.rules.every((x) => config.providers[x.source])
+const ready = (r) =>
+  config.appId &&
+  (!config.consumed || session?.proofs?.length) &&
+  r.rules.every((x) => config.providers[x.source])
+const pending = (source) => !config.providers?.[source]
 const setupNote = (r) =>
-  r.rules.some((x) => x.source === 'okx')
-    ? 'OKX uses a variable request URL. This request is preview only.'
-    : 'Live issuance needs dedicated Primus settings for all selected sources.'
+  config.consumed
+    ? 'The single live test has been reserved. Additional requests are disabled.'
+    : r.rules.some((x) => x.source === 'okx' && pending('okx'))
+      ? 'OKX receipt checks are available. Live issuance has not been enabled.'
+      : online
+        ? 'Live issuance is off for this request. You can check an existing file under Verify proof.'
+        : 'Live issuance needs dedicated Primus settings for all selected sources.'
 const active = (r) => !r.closed && Date.now() < r.expires
 const mode = (r) =>
   r.rules.length === 1
@@ -180,7 +199,7 @@ function poster(r, view = false, tail = () => '', foot = '') {
 }
 function condition(x, i) {
   return `<div class="condition">
- ${button('source-' + i, logo(x.source) + `<span class="left grow"><strong>${sources[x.source][0]}</strong><small>30-day spot volume${x.source === 'okx' ? ' · Preview' : ''}</small></span>` + icon('chevron-down'), 'picker', 'aria-label="Change ' + sources[x.source][0] + '"')}
+ ${button('source-' + i, logo(x.source) + `<span class="left grow"><strong>${sources[x.source][0]}</strong><small>30-day spot volume${pending(x.source) ? ' · Preview' : ''}</small></span>` + icon('chevron-down'), 'picker', 'aria-label="Change ' + sources[x.source][0] + '"')}
  <div class="amount"><label class="operator"><select data-op="${i}" aria-label="Comparison for ${sources[x.source][0]}"><option value=">">Above</option><option value=">=" ${x.op === '>=' ? 'selected' : ''}>At least</option></select>${icon('chevron-down')}</label>
  <label class="money"><span>$</span><input data-value="${i}" aria-label="${sources[x.source][0]} volume in USD" inputmode="numeric" maxlength="11" value="${x.value ? Number(x.value).toLocaleString('en-US') : ''}" required><span>USD</span></label></div>
  ${button('remove-' + i, icon('trash-2'), 'quiet sq', 'aria-label="Remove ' + sources[x.source][0] + '" ' + (draft.rules.length === 1 ? 'disabled' : ''))}</div>`
@@ -210,7 +229,7 @@ function builder() {
  </section>
  <div class="privacy">${icon('lock-keyhole')}<div><strong>Private by default</strong><small>Share signed pass results without disclosing exact trading volumes.</small></div>${button('privacy', icon('info'), 'quiet sq', 'aria-label="Privacy details"')}</div>
  </div><aside id="preview"></aside></div>
- <div class="foot">ProofLink · Independent builder tool ${button('status', icon('sliders-horizontal') + (ready(draft) ? 'Issuance configured' : 'Issuer setup'), 'quiet')}</div>`
+ <div class="foot">ProofLink · Independent builder tool ${button('status', icon('sliders-horizontal') + (ready(draft) ? 'Issuer configured' : online ? 'Preview mode' : 'Issuer setup'), 'quiet')}</div>`
   preview()
 }
 const pathFor = (type, id) => location.origin + '/#' + type + '/' + id
@@ -218,7 +237,7 @@ function share(r, type = 'r') {
   const url = pathFor(type, r.id)
   modal(
     type === 'r' ? 'Request link created' : 'Share receipt',
-    `<p>${esc(r.name)}</p><canvas id="qr"></canvas><div class="copyrow"><input id="url" readonly aria-label="Link" value="${esc(url)}">${button('copy', icon('copy') + 'Copy', 'secondary')}</div><p class="warning">Local link · Opens only on this computer while the server is running. ${type === 'r' && !ready(r) ? setupNote(r) : ''}</p>
+    `<p>${esc(r.name)}</p><canvas id="qr"></canvas><div class="copyrow"><input id="url" readonly aria-label="Link" value="${esc(url)}">${button('copy', icon('copy') + 'Copy', 'secondary')}</div><p class="warning">${online ? 'Anyone with this link can view the ' + (type === 'r' ? 'request.' : 'signed receipt.') : 'Local link · Opens only on this computer while the server is running.'} ${type === 'r' && !ready(r) ? setupNote(r) : ''}</p>
  <div class="actions">${button('qr', icon('download') + 'QR', 'secondary')}<a class="btn primary grow" href="#${type}/${r.id}">Open ${type === 'r' ? 'request' : 'receipt'} ${icon('arrow-right')}</a></div>`,
   )
   QR.toCanvas($('#qr'), url, { width: 190, margin: 3, errorCorrectionLevel: 'M' }).catch(() =>
@@ -319,6 +338,7 @@ async function prove(source) {
     const s = session
     const { signed } = await api('link/' + r.id + '/sign', { nonce: s.nonce, source })
     if (!valid()) return
+    if (config.hosted) config.consumed = true
     const raw = await deadline(liveSDK.startAttestation(signed), 135000)
     if (!valid()) return
     const proof = await inspect(raw, r, s, source, config.providers[source])
@@ -330,7 +350,7 @@ async function prove(source) {
     if (valid())
       modal(
         'No proof added',
-        '<p>Check the Primus extension, account eligibility and issuer configuration. Unexpected or unverified results are discarded. Reload the request to start a new session.</p>' +
+        '<p>Check the Primus extension, account eligibility and issuer configuration. Unexpected or unverified results are discarded. ProofLink will not retry.</p>' +
           button('dismiss', 'Close', 'secondary'),
       )
   } finally {
@@ -424,7 +444,7 @@ function pick(i) {
             logo(k) +
               '<span class="grow">' +
               sources[k][0] +
-              (k === 'okx' ? ' · Preview only' : '') +
+              (pending(k) ? ' · Preview only' : '') +
               '</span>' +
               icon('chevron-right'),
             'option',
@@ -433,28 +453,30 @@ function pick(i) {
         .join('') || '',
   )
 }
-const details = `<p>ProofLink asks Primus for a yes/no comparison. The SDK runs through your browser extension. If the result includes a raw amount, ProofLink rejects it locally.</p><p>Sharing saves the passing signed statements, source, threshold, timestamps and request reference on this computer. Anyone with the receipt link can read those details. Avoid personal information in titles.</p><p>Separate checks can concern different accounts. This tool does not prove that they belong to the same person.</p>`
+const details = `<p>ProofLink asks Primus for a yes/no comparison. The SDK runs through your browser extension. If the result includes a raw amount, ProofLink rejects it locally.</p><p>Sharing saves the passing signed statements, source, threshold, timestamps and request reference in this workspace. Anyone with the receipt link can read those details. Avoid personal information in titles.</p><p>Separate checks can concern different accounts. This tool does not prove that they belong to the same person.</p>`
 async function act(action, el) {
   const [a, i, k] = action.split('-')
   switch (a) {
     case 'help':
       modal(
         'How it works',
-        '<p>1. Pick a template or edit the trading thresholds. Choose how many checks must pass.</p><p>2. Create a link and preview it locally. Each request has a fixed expiry and can be closed in My requests.</p><p>3. A configured issuer can collect signed, passing conditions. The recipient chooses when to submit. Open a receipt to recheck its signatures.</p>' +
+        '<p>1. Pick a template or edit the trading thresholds. Choose how many checks must pass.</p><p>2. Create a link and preview it. Each request has a fixed expiry and can be closed in My requests.</p><p>3. A configured issuer can collect signed, passing conditions. The recipient chooses when to submit. Open a receipt to recheck its signatures.</p>' +
           button('status', 'Workspace setup', 'secondary'),
       )
       break
     case 'status':
       modal(
-        'Local workspace',
-        `<p>Requests stay on this computer. Only the browser that created a request can manage it.</p><p>${
-          config.appId
-            ? 'Issuer configured for ' +
-              Object.keys(config.providers)
-                .map((s) => sources[s][0])
-                .join(', ') +
-              '.'
-            : 'Live issuance is off. The host needs ProofLink credentials, reviewed templates and a signing budget. You can still build links and check existing signatures.'
+        online ? 'Web workspace' : 'Local workspace',
+        `<p>${online ? 'Requests are stored privately. Anyone with a link can read its contents.' : 'Requests stay on this computer.'} Only the browser that created a request can manage it.</p><p>${
+          config.consumed
+            ? 'The single live test has been reserved. No additional attempts are available.'
+            : config.appId
+              ? 'Issuer configured for ' +
+                Object.keys(config.providers)
+                  .map((s) => sources[s][0])
+                  .join(', ') +
+                '.'
+              : 'Live issuance is off. The host needs ProofLink credentials, reviewed templates and a signing budget. You can still build links and check existing signatures.'
         }</p><a class="btn secondary" target="_blank" rel="noopener noreferrer" href="https://dev.primuslabs.xyz/">Open Primus Dev Hub ${icon('external-link')}</a>`,
       )
       break
@@ -617,6 +639,8 @@ async function route() {
     const settings = await api('config')
     if (v !== version) return
     config = settings
+    header(page)
+    render()
     if (page === 'requests') {
       const data = await api('links')
       if (v === version) {
@@ -633,11 +657,20 @@ async function route() {
           showRecipient(r)
         }
       } else await receipt(id)
-    } else builder()
+    } else {
+      if (page === 'binance' && config.appId && !config.consumed)
+        draft = {
+          name: 'Binance spot volume',
+          days: 14,
+          required: 1,
+          rules: [{ source: 'binance', value: 1, op: '>=' }],
+        }
+      builder()
+    }
   } catch {
     if (v === version)
       main.innerHTML =
-        '<section class="single panel"><h2>Unable to open or verify</h2><p>Check the link and the local workspace. No proof has been confirmed.</p><a class="btn secondary" href="#build">Back to builder</a></section>'
+        '<section class="single panel"><h2>Unable to open or verify</h2><p>Check the link and workspace availability. No proof has been confirmed.</p><a class="btn secondary" href="#build">Back to builder</a></section>'
   }
 }
 document.addEventListener('click', (e) => {

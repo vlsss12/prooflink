@@ -9,7 +9,7 @@ sequenceDiagram
     participant R as Recipient browser
     participant P as Primus SDK + extension
     C->>S: Save thresholds and expiry
-    S-->>C: Local request link
+    S-->>C: Request link
     R->>S: Open request
     S-->>R: Read-only rules and availability
     opt Issuer enabled and recipient approves
@@ -37,9 +37,17 @@ The [Templates Market](https://dev.primuslabs.xyz/marketplace/templatesMarket) p
 | Bybit   | [30-Day Spot Trading Volume](https://dev.primuslabs.xyz/marketplace/templatesMarket/detail?templateId=47be447c-c346-4b99-a837-5954a26c517d) | `spot_txn_volum` | `$.result.vip_info.spot_txn_volum`              |
 | OKX     | [Spot 30-Day Trade Volume](https://dev.primuslabs.xyz/marketplace/templatesMarket/detail?templateId=ec4cabe8-1376-4ca6-946e-431e9d719d4b)   | `currentVolume`  | `$.data.requirements[1].currentVolume`          |
 
-The OKX entry contains a query pattern. Its presence in a draft disables issuance for that request. ProofLink requires a fixed source and never navigates to a URL supplied by a draft.
+The OKX market entry uses a query pattern. Receipt verification accepts the exact HTTPS path with no query, a 13-digit timestamp or a single `t` parameter holding that timestamp. Other query strings and literal wildcard patterns are rejected. This acceptance rule has only been tested offline. Hosted OKX issuance is disabled.
 
-## Issuer configuration
+## Hosted workspace
+
+[Open ProofLink](https://prooflink-ashen.vercel.app/). The public workspace creates and closes links. JSON file checks run entirely in the browser. Keep the original creator cookie to manage a request. Anyone with a request or receipt URL can read its contents.
+
+The [hosted API](../api/workspace.js) stores records under separate preview and production prefixes in a private Vercel Blob store. Grant the project OIDC access and set `BLOB_STORE_ID`. Static Blob credentials are rejected. Updates use conditional writes. The [workspace tests](../test/workspace.test.mjs) cover access and concurrent attempts.
+
+Only a protected preview with a matching dedicated app ID and secret can sign one Binance challenge. A create-only reservation is made before signing and survives application restarts and redeployments. Failures and cancellations can consume the reservation. There are no automatic retries. Never enable the pilot on an unprotected preview. Production cannot issue a challenge.
+
+## Local issuer configuration
 
 The default is a local preview. To evaluate live issuance, first check the selected template's current method, comparison support, units, rounding, request URL and response shape in Dev Hub. The builder assumes USD. Confirm the exchange's denomination and 30-day window before relying on a threshold. Confirm quota and pricing with the operator before starting a live check.
 
@@ -58,7 +66,7 @@ An attempted signature reserves a slot before signing. A failed or cancelled att
 - The server uses the [Primus JS SDK](https://github.com/primus-labs/zktls-js-sdk) to build and sign the request. The client calls `startAttestation`. Browser and server independently use `verifyAttestation` with a pinned production signer.
 - The signed `additionParams` bind the request ID, creation and expiry times, normalized rules, session nonce and selected source. The zero recipient means no wallet binding.
 - The implementation expects a single JSON response mapping in `reponseResolve`, the SDK's field spelling, a matching comparison and a fixed HTTPS GET with empty header and body fields. It accepts only a passing boolean or its string form under the selected key. Unexpected data and raw amounts are rejected.
-- A session lives for up to five minutes. Each source can receive one signed challenge per session. The server rechecks session validity and request status before recording one receipt in a SQLite transaction.
+- A session lives for up to five minutes. Each source can receive one signed challenge per session. The server rechecks session validity and request status before recording one receipt through a conditional write online or a SQLite transaction locally.
 - The file checker verifies a standalone signature or checks a complete export against the same source catalog. The envelope time comes from the export. Confirm server acceptance through the original workspace.
 - An attestation says nothing about whether multiple accounts belong to one person. Repeated thresholds can reveal a range. Review the request and who will receive it before sharing a result.
 
@@ -66,7 +74,7 @@ An attempted signature reserves a slot before signing. A failed or cancelled att
 
 The server binds to loopback. A browser cookie controls the creator's request list. Clearing it removes management access in that browser. Requests, sessions, signing counters and accepted receipts persist in `.local/links.sqlite`. The file is not encrypted by this application. Keep the workspace private. Anyone able to open a receipt link can see signed passing statements and their source, condition, timestamps and binding. Do not put private identifiers in titles.
 
-A public service would require a deliberate hosting, access control, abuse prevention, retention and cost policy. This repository does not publish a hosted instance. Before widening access, test a real allowed comparison and a rejected comparison per source with consent. Check only the minimum signed fields. Do not weaken signature or source checks to accommodate unexpected responses.
+Before enabling public issuance, define access, abuse prevention, retention and cost controls. Before widening access, test a real allowed comparison and a rejected comparison per source with consent. Check only the minimum signed fields. Do not weaken signature or source checks to accommodate unexpected responses.
 
 ## Review references
 
