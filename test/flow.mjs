@@ -99,6 +99,21 @@ try {
     const link = await page.locator('#url').inputValue()
     await page.getByText('Open request', { exact: true }).click()
     await see('Preview only · OKX')
+    await see('Check a receipt')
+    assert.equal(await page.locator('#toast').textContent(), '')
+    const apiCalls = []
+    page.on('request', (req) => {
+      if (req.url().startsWith(url + '/api/')) apiCalls.push(req.method())
+    })
+    await page.locator('#proof').setInputFiles({
+      name: 'standalone.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{}'),
+    })
+    await see('A standalone signature cannot confirm this request')
+    assert.equal(await page.locator('.passed').count(), 0)
+    assert.deepEqual(apiCalls, [])
+    await page.screenshot({ path: 'test/receipt-' + width + '.png', fullPage: true })
     await fits()
     assert.equal(await page.locator('h2 b').count(), 0)
     await page.getByText('My requests').click()
@@ -108,6 +123,9 @@ try {
     await page.goto(link)
     await see('This request has closed.')
     await page.getByText('Verify proof', { exact: true }).click()
+    await see('What gets checked')
+    apiCalls.length = 0
+    await page.screenshot({ path: 'test/verifier-' + width + '.png', fullPage: true })
     const sdkDownload = page.waitForResponse((r) => /\/dist-[A-Z0-9]+\.js$/.test(r.url()))
     await page.locator('#proof').setInputFiles({
       name: 'invalid.json',
@@ -116,6 +134,14 @@ try {
     })
     await see('Cannot verify.')
     const sdkUrl = (await sdkDownload).url()
+    await page.locator('#proof').setInputFiles({
+      name: 'large.json',
+      mimeType: 'application/json',
+      buffer: Buffer.alloc(262145),
+    })
+    await see('Choose a nonempty JSON file')
+    assert.equal(await page.locator('.passed,.signature-only').count(), 0)
+    assert.deepEqual(apiCalls, [])
     assert.equal(
       await page.evaluate(async (url) => {
         const { PrimusZKTLS } = await import(url)
@@ -124,6 +150,10 @@ try {
       'function',
     )
     await fits()
+    await page.reload()
+    await see('What gets checked')
+    await fits()
+    assert.deepEqual(apiCalls, [])
     assert.deepEqual(errors, [])
     console.log(
       'PASS: ' +

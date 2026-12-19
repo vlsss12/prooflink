@@ -85,6 +85,26 @@ export function matchesRequestURL(source, url) {
 export const conditions = (rule, p) => [
   [{ field: p.field, op: rule.op, value: String(rule.value) }],
 ]
+// Generate only comparison requests. The extension maps this template key to
+// the full response path when constructing a FIELD_RANGE operation.
+export function comparisonOptions(rule, p, additionParams) {
+  validateProvider(rule.source, p)
+  check(
+    ['>', '>='].includes(rule.op) &&
+      Number.isSafeInteger(rule.value) &&
+      rule.value > 0 &&
+      rule.value <= 999999999,
+  )
+  check(/^\{"prooflink":"[a-f0-9]{64}"\}$/.test(additionParams))
+  return {
+    additionParams,
+    attConditions: conditions(rule, p),
+    timeout: 120000,
+    attMode: { algorithmType: 'proxytls', resultType: 'plain' },
+    computeMode: 'normal',
+    allJsonResponseFlag: 'false',
+  }
+}
 export const recipient = '0x0000000000000000000000000000000000000000'
 export const signer = '0x5ed3176045f68617b0958a61ac1868875c98c14d'
 export async function binding(request, nonce, source) {
@@ -132,8 +152,116 @@ export function signature(a, sdk) {
     return false
   }
 }
-// Reject plaintext or unexpected fields before any attestation leaves the browser.
+// These messages are application constants. Never display arbitrary SDK errors or private data.
+export class ProofError extends Error {}
+function requireProof(ok, message = 'The proof does not match this request.') {
+  if (!ok) throw new ProofError(message)
+}
+function hasFields(obj, keys) {
+  return (
+    !!obj &&
+    !Array.isArray(obj) &&
+    typeof obj === 'object' &&
+    Object.keys(obj).length === keys.length &&
+    keys.every((k) => Object.hasOwn(obj, k))
+  )
+}
+// Read the signed wire strings without rewriting them. Reject duplicate attributes,
+// whitespace variations and extra fields in compact SDK objects.
+function compactJSON(str) {
+  requireProof(typeof str === 'string' && str.length <= 2048)
+  let parsed
+  try {
+    parsed = JSON.parse(str)
+  } catch {
+    throw new ProofError('Malformed proof metadata.')
+  }
+  requireProof(JSON.stringify(parsed) === str)
+  return parsed
+}
+export function proxyMetadata(raw) {
+  requireProof(typeof raw === 'string' && raw.length > 0)
+  const meta = compactJSON(raw)
+  requireProof(
+    hasFields(meta, ['algorithmType', 'prooflink']) &&
+      meta.algorithmType === 'proxytls' &&
+      typeof meta.prooflink === 'string' &&
+      /^[0-9a-f]{64}$/.test(meta.prooflink),
+  )
+  return meta
+}
+function boundMode(raw, expected, source) {
+  if (raw === expected) return 'original'
+  requireProof(
+    source === 'binance' && proxyMetadata(raw).prooflink === JSON.parse(expected).prooflink,
+    'The proof does not match this request or session.',
+  )
+  return 'proxytls'
+}
+function checkMapping(a, rule, p, mode) {
+  requireProof(Array.isArray(a.reponseResolve) && a.reponseResolve.length === 1)
+  const [item] = a.reponseResolve
+  requireProof(item?.parsePath === p.path)
+  const outer = compactJSON(a.attConditions)
+  requireProof(Array.isArray(outer) && outer.length === 1)
+  const nested = Array.isArray(outer[0])
+  if (nested) requireProof(outer[0].length === 1)
+  const match = nested ? outer[0][0] : outer[0]
+  requireProof(match?.op === rule.op && match?.value === String(rule.value))
+  if (item.keyName === p.field && item.parseType === 'json') {
+    // Original request echo and the flat, named SDK response.
+    requireProof(hasFields(match, ['field', 'op', 'value']) && match.field === p.field)
+  } else {
+    // Only the reviewed Binance comparison may use the empty resolver labels.
+    // The pinned JSON path must occur in both the mapping and signed condition.
+    requireProof(
+      rule.source === 'binance' &&
+        mode === 'proxytls' &&
+        !nested &&
+        item.keyName === '' &&
+        item.parseType === '' &&
+        hasFields(match, ['field', 'op', 'value', 'reveal_id']) &&
+        match.field === p.path &&
+        match.reveal_id === null,
+    )
+  }
+  return { keyName: item.keyName, parsePath: item.parsePath, parseType: item.parseType }
+}
+// Primus' CEX registry reads the signed predicate from attConditions. The
+// extension's FIELD_RANGE branch has no reveal id. See docs/integration.md.
+// This function classifies disclosure only, after checkMapping and boundMode.
+// It grants no authority to share anything; verifiedStatement checks the SDK.
+function checkDisclosure(a, rule, p, resolver, mode) {
+  if (a.data === '{}') {
+    requireProof(
+      rule.source === 'binance' &&
+        mode === 'proxytls' &&
+        resolver.keyName === '' &&
+        resolver.parseType === '' &&
+        resolver.parsePath === catalog.binance.path &&
+        ['>', '>='].includes(rule.op) &&
+        Number.isSafeInteger(rule.value) &&
+        rule.value >= 1 &&
+        rule.value <= 999999999,
+      'No comparison result was returned. The threshold is unconfirmed.',
+    )
+    return
+  }
+  const allowed = [true, false, 'true', 'false'].find(
+    (v) => a.data === JSON.stringify({ [p.field]: v }),
+  )
+  requireProof(allowed !== undefined, 'Unexpected disclosure. Nothing was submitted.')
+  requireProof(allowed === true || allowed === 'true', 'The condition was not met.')
+}
+
+// Check the shape and binding independently. Never return a proof from this helper.
 export async function inspect(a, r, s, source, p, now = Date.now()) {
+  requireProof(
+    typeof r.id === 'string' &&
+      /^[a-f0-9]{40}$/.test(r.id) &&
+      typeof s.nonce === 'string' &&
+      /^[a-f0-9]{40}$/.test(s.nonce),
+  )
   const rule = r.rules.find((x) => x.source === source)
   validateProvider(source, p)
   check(
@@ -146,49 +274,37 @@ export async function inspect(a, r, s, source, p, now = Date.now()) {
       a.request.header === '' &&
       a.request.body === '',
   )
-  check(
+  requireProof(
     Number.isSafeInteger(a.timestamp) &&
+      [s.created, s.expires, r.created, r.expires, now].every(Number.isSafeInteger) &&
+      s.created >= r.created &&
+      s.created <= now &&
+      s.expires <= Math.min(s.created + 300000, r.expires) &&
       a.timestamp >= Math.max(s.created - 15000, now - 300000) &&
       a.timestamp <= now + 15000 &&
+      a.timestamp < s.expires &&
       a.timestamp < r.expires &&
       now < r.expires &&
       now < s.expires &&
       !r.closed,
     'Expired or closed request.',
   )
-  check(a.additionParams === (await binding(r, s.nonce, source)))
-  check(
-    Array.isArray(a.reponseResolve) &&
-      typeof a.attConditions === 'string' &&
-      typeof a.data === 'string',
-  )
-  const [item] = a.reponseResolve
-  check(
-    a.reponseResolve.length === 1 &&
-      item.keyName === p.field &&
-      item.parsePath === p.path &&
-      item.parseType === 'json',
-  )
-  const c = JSON.parse(a.attConditions)
-  check(Array.isArray(c) && c.length === 1 && Array.isArray(c[0]) && c[0].length === 1)
-  const condition = c[0][0]
-  check(
-    Object.keys(condition).length === 3 &&
-      condition.field === p.field &&
-      condition.op === rule.op &&
-      condition.value === String(rule.value),
-  )
-  const allowed = [true, false, 'true', 'false'].find(
-    (v) => a.data === JSON.stringify({ [p.field]: v }),
-  )
-  check(allowed !== undefined, 'Unexpected disclosure. Nothing was submitted.')
-  check(allowed === true || allowed === 'true', 'The condition was not met.')
+  const mode = boundMode(a.additionParams, await binding(r, s.nonce, source), source)
+  const resolver = checkMapping(a, rule, p, mode)
+  checkDisclosure(a, rule, p, resolver, mode)
   check(signerMetadata(a), 'Missing or unexpected Primus signature.')
+  return resolver
+}
+
+// This is the sole acceptance path for the browser, both servers and receipt imports.
+export async function verifiedStatement(a, r, s, source, p, sdk, now = Date.now()) {
+  requireProof(signature(a, sdk), 'Invalid Primus signature.')
+  const resolver = await inspect(a, r, s, source, p, now)
   // Only forward signed fields and the pinned signer. Drop SDK auxiliary data.
   return {
     recipient,
     request: { url: a.request.url, method: 'GET', header: '', body: '' },
-    reponseResolve: [{ keyName: p.field, parsePath: p.path, parseType: 'json' }],
+    reponseResolve: [resolver],
     data: a.data,
     attConditions: a.attConditions,
     timestamp: a.timestamp,
@@ -198,12 +314,59 @@ export async function inspect(a, r, s, source, p, now = Date.now()) {
   }
 }
 
+// A standalone file has no trusted link or session. Report only the type of
+// signed statement. Never infer a matching request or issue a receipt here.
+export function standaloneSignature(a, sdk) {
+  requireProof(signature(a, sdk), 'Invalid Primus signature.')
+  if (a.data !== '{}') return 'signature'
+  try {
+    const p = catalog.binance,
+      meta = proxyMetadata(a.additionParams)
+    const [condition] = compactJSON(a.attConditions)
+    requireProof(
+      ['>', '>='].includes(condition.op) &&
+        typeof condition.value === 'string' &&
+        /^(?:[1-9][0-9]{0,8})$/.test(condition.value),
+    )
+    const value = Number(condition.value)
+    const rule = { source: 'binance', op: condition.op, value }
+    requireProof(
+      a.recipient === recipient &&
+        a.request?.url === p.url &&
+        a.request.method === 'GET' &&
+        a.request.header === '' &&
+        a.request.body === '' &&
+        Number.isSafeInteger(a.timestamp),
+    )
+    const mode = 'proxytls'
+    const resolver = checkMapping(a, rule, p, mode)
+    checkDisclosure(a, rule, p, resolver, mode)
+    return 'binance-condition'
+  } catch {
+    return 'undisclosed'
+  }
+}
+
 // Recheck receipts without trusting a status label or an issuer's current settings.
 // The envelope's time is a reference point, not independently signed proof of submission.
-export async function verifyReceipt(bundle, sdk) {
+export async function verifyReceipt(bundle, sdk, expectedRequest) {
   const { request: r, session: s, proofs, time } = bundle
-  normalize(r)
-  check(/^[a-f0-9]{40}$/.test(r.id) && /^[a-f0-9]{40}$/.test(s.nonce))
+  const normalized = normalize(r)
+  if (expectedRequest) {
+    requireProof(
+      expectedRequest.id === r.id &&
+        expectedRequest.created === r.created &&
+        expectedRequest.expires === r.expires &&
+        JSON.stringify(normalize(expectedRequest)) === JSON.stringify(normalized),
+      'This file does not match the open request.',
+    )
+  }
+  check(
+    typeof r.id === 'string' &&
+      typeof s.nonce === 'string' &&
+      /^[a-f0-9]{40}$/.test(r.id) &&
+      /^[a-f0-9]{40}$/.test(s.nonce),
+  )
   check([time, r.created, r.expires, s.created, s.expires].every(Number.isSafeInteger))
   check(r.expires === r.created + r.days * 86400000 && r.created <= s.created && s.created <= time)
   check(s.expires === Math.min(r.expires, s.created + 300000) && time < s.expires)
@@ -213,7 +376,6 @@ export async function verifyReceipt(bundle, sdk) {
       new Set(proofs.map((x) => x.source)).size === r.required,
   )
   for (const { source, proof } of proofs) {
-    const clean = await inspect(proof, { ...r, closed: false }, s, source, catalog[source], time)
-    check(signature(clean, sdk), 'Invalid Primus signature.')
+    await verifiedStatement(proof, { ...r, closed: false }, s, source, catalog[source], sdk, time)
   }
 }

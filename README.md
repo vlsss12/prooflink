@@ -7,7 +7,7 @@
 
 Imagine inviting traders to a community. You need to know whether a participant exceeded a 30-day spot volume threshold. You have no reason to collect their order history or exact trading volume. ProofLink lets you define that question, preview it from the recipient's perspective and check the evidence against the original request.
 
-**Release status** · The [hosted builder](https://prooflink-ashen.vercel.app/) creates shareable links with a default lifetime of 14 days. [Verify proof](https://prooflink-ashen.vercel.app/#verify) reads files on your device. Public issuance is disabled. Live exchange compatibility remains unconfirmed. The screenshot shows a draft.
+**Release status** · The [hosted builder](https://prooflink-ashen.vercel.app/) creates shareable links with a default lifetime of 14 days. [Verify proof](https://prooflink-ashen.vercel.app/#verify) reads files on your device. Public issuance is disabled. The private Binance pilot returned a valid Primus signature and no explicit comparison result. ProofLink recorded no passing receipt. The screenshot shows a draft.
 
 ## Try it locally
 
@@ -33,7 +33,7 @@ For a local workspace, links and QR codes refer to the running local server. Hos
 
 | Input                              | What ProofLink checks                                                                                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A Primus attestation JSON file     | The SDK signature and expected production attestor on the current device.                                                                                |
+| A Primus attestation JSON file     | The SDK signature and expected production attestor on the current device. A standalone signature never satisfies a request on its own.                                                                                |
 | A ProofLink receipt export         | Each signature, the exact source and response field, the private predicate, the request binding and the number of distinct sources at the recorded time. |
 | A live submission, when configured | The same checks plus an open request, a matching active browser session and an issued challenge for each source.                                         |
 
@@ -41,7 +41,7 @@ For a local workspace, links and QR codes refer to the running local server. Hos
 
 ## Integration status
 
-The public [template catalog](app/catalog.js) records four entries from the [Primus Dev Hub](https://dev.primuslabs.xyz/). The hosted pilot restricts live checks to a single Binance request in a protected deployment with its own server credentials. Bitget, Bybit and OKX remain available for drafts. For OKX receipts the checker enforces the template path and accepts only an optional numeric timestamp.
+The public [template catalog](app/catalog.js) records four entries from the [Primus Dev Hub](https://dev.primuslabs.xyz/). The protected pilot used two separately authorized Binance reservations. Both are spent. A request link can check a ProofLink export against its original settings on the recipient’s device. Bitget, Bybit and OKX remain available for drafts. For OKX receipts the checker enforces the template path and accepts only an optional numeric timestamp.
 
 Read the [integration notes](docs/integration.md) for the exact fields, supported response shape, local configuration and remaining checks. This independent project has no official endorsement from Primus or the exchanges.
 
@@ -53,6 +53,6 @@ npx playwright install chromium
 npm run test:ui
 ```
 
-The browser suite runs at 320, 390, 1024 and 1440 pixels with external requests blocked. You can set `CHROMIUM_PATH` to an existing Chromium executable. Tests use in-memory storage, check the real SDK's request serialization and reject unsigned inputs. They never start an attestation or manufacture a successful receipt.
+The browser suite runs at 320, 390, 1024 and 1440 pixels with external requests blocked. You can set `CHROMIUM_PATH` to an existing Chromium executable. Tests use in-memory storage, check the real SDK's request serialization and reject unsigned inputs. The file checker runs without a workspace API call. They never start an attestation or manufacture a successful receipt.
 
 [Mobile screenshot](docs/mobile.png) · [Primus JavaScript SDK](https://github.com/primus-labs/zktls-js-sdk) · [Attestation structure](https://docs.primuslabs.xyz/enterprise/attestation-structure/)

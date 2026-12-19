@@ -994,3 +994,79 @@ dialog .poster {
   opacity: 0;
   cursor: pointer;
 }
+
+.check-existing {
+  margin-top: 18px;
+  padding: 24px;
+}
+.check-existing > p,
+.scope p,
+#result p {
+  margin: 10px 0 0;
+  line-height: 1.65;
+}
+.check-existing .drop {
+  margin-top: 16px;
+  padding: 18px 10px;
+}
+.local-label,
+.signature-only {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 750;
+}
+.local-label {
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--accent-soft);
+}
+.local-label svg {
+  width: 15px;
+  height: 15px;
+}
+.verifier h1 {
+  margin-top: 10px;
+}
+.verifier .drop:hover,
+.check-existing .drop:hover {
+  border-color: var(--accent-soft);
+  background: #fe591d0b;
+}
+.scope {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.scope strong {
+  color: #e3e2e1;
+}
+.scope h2 {
+  font-size: 15px;
+}
+.scope h2 svg,
+.signature-only svg {
+  color: var(--accent-soft);
+}
+.scope small {
+  margin-top: 14px;
+  display: block;
+  line-height: 1.6;
+}
+#result:empty {
+  display: none;
+}
+#result:not(:empty) {
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 400px) {
+  .single.panel.verifier,
+  .check-existing {
+    padding: 19px;
+  }
+}
+
+.drop small span {
+  display: inline-block;
+}

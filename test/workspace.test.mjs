@@ -92,7 +92,70 @@ test('pilot does not enable any additional source', async () => {
 test('private storage never falls back to an unscoped credential', () => {
   const env = { VERCEL_ENV: 'production', BLOB_STORE_ID: 'store_offline' }
   assert.throws(() => privateStore({ VERCEL_ENV: 'production' }), { status: 503 })
-  assert.throws(() => privateStore({ ...env, BLOB_READ_WRITE_TOKEN: 'disallowed' }), { status: 503 })
+  assert.throws(() => privateStore({ ...env, BLOB_READ_WRITE_TOKEN: 'disallowed' }), {
+    status: 503,
+  })
   assert.throws(() => privateStore({ ...env, VERCEL_ENV: 'development' }), { status: 503 })
   assert.equal(typeof privateStore(env).read, 'function')
+})
+
+test('a follow-up requires the previous Binance reservation and cannot reuse an earlier session', async () => {
+  const { run, records } = isolated()
+  const first = { sign: assert.fail }
+  const next = { followUp: true, sign: assert.fail }
+  const id = (await run('owner', 'links', spec)).id
+  const path = 'link/' + id
+  assert.equal((await run('owner', 'config', undefined, next)).consumed, true)
+  await assert.rejects(run('owner', path + '/session', {}, next), { status: 429 })
+  const { nonce } = await run('owner', path + '/session', {}, first)
+  records.set('pilot/single-binance', {
+    value: { created: Date.now(), source: 'binance' },
+    etag: 1,
+  })
+  await assert.rejects(run('owner', path + '/sign', { source: 'binance', nonce }, next), {
+    status: 409,
+  })
+  assert.equal((await run('owner', 'config', undefined, next)).consumed, false)
+  await assert.rejects(run('owner', path + '/session', {}, first), { status: 429 })
+  for (const rule of [
+    { ...spec.rules[0], value: 2 },
+    { ...spec.rules[0], op: '>' },
+    { ...spec.rules[0], source: 'okx' },
+  ]) {
+    const disallowed = await run('owner', 'links', { ...spec, rules: [rule] })
+    await assert.rejects(run('owner', 'link/' + disallowed.id + '/session', {}, next), {
+      status: 503,
+    })
+  }
+})
+
+test('only one more attempt survives concurrent links, failure and reloading', async () => {
+  const { run, records } = isolated()
+  let calls = 0
+  const sign = async () => {
+    calls++
+    throw Error('offline only')
+  }
+  const first = { sign }
+  const next = { sign, followUp: true }
+  async function prepare(who, issuer) {
+    const r = await run(who, 'links', spec)
+    const path = 'link/' + r.id
+    const { nonce } = await run(who, path + '/session', {}, issuer)
+    return () => run(who, path + '/sign', { source: 'binance', nonce }, issuer)
+  }
+  await assert.rejects((await prepare('first', first))(), /offline only/)
+  const preserved = structuredClone(records.get('pilot/single-binance'))
+  const second = await Promise.all(['tab1', 'tab2', 'tab3'].map((who) => prepare(who, next)))
+  const outcomes = await Promise.allSettled(second.map((start) => start()))
+  assert.ok(outcomes.every((x) => x.status === 'rejected'))
+  assert.equal(calls, 2)
+  assert.deepEqual(records.get('pilot/single-binance'), preserved)
+  assert.ok(records.has('pilot/binance-second'))
+  for (const start of second) await assert.rejects(start())
+  for (const issuer of [first, next, { ...next }]) {
+    assert.equal((await run('x', 'config', undefined, issuer)).consumed, true)
+    await assert.rejects(prepare('other', issuer), { status: 429 })
+  }
+  assert.equal(calls, 2)
 })

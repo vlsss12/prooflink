@@ -24,7 +24,7 @@ sequenceDiagram
     end
 ```
 
-The lower branch is the intended live flow. It still needs a live compatibility check with dedicated credentials. No issuance occurs on page load.
+The lower branch describes the intended live flow. The private Binance check reached signature verification but did not return a confirmed comparison. No issuance occurs on page load.
 
 ## Public template references
 
@@ -45,7 +45,7 @@ The OKX market entry uses a query pattern. Receipt verification accepts the exac
 
 The [hosted API](../api/workspace.js) stores records under separate preview and production prefixes in a private Vercel Blob store. Grant the project OIDC access and set `BLOB_STORE_ID`. Static Blob credentials are rejected. Updates use conditional writes. The [workspace tests](../test/workspace.test.mjs) cover access and concurrent attempts.
 
-Only a protected preview with a matching dedicated app ID and secret can sign one Binance challenge. A create-only reservation is made before signing and survives application restarts and redeployments. Failures and cancellations can consume the reservation. There are no automatic retries. Never enable the pilot on an unprotected preview. Production cannot issue a challenge.
+The public site cannot issue a challenge. The protected pilot had two separate single-use Binance reservations, both spent. The second required an existing first reservation and a server-selected follow-up mode. The public release does not enable that mode. A create-only reservation is made before signing and survives application restarts and redeployments. Failures and cancellations can consume the reservation. There are no automatic retries. Never enable the pilot on an unprotected preview.
 
 ## Local issuer configuration
 
@@ -61,11 +61,20 @@ Create `.local/templates.json` with a JSON array of reviewed source names. For e
 
 An attempted signature reserves a slot before signing. A failed or cancelled attempt can consume a slot. This counter does not enforce a monetary spending limit. The recipient needs a supported Primus extension and a signed-in exchange account. The browser asks before starting a check and requires a separate submission action.
 
+## Binance comparison handling
+
+ProofLink uses `@primuslabs/zktls-js-sdk` 0.3.15. The server generates one comparison with the precise template field and operator, requests normal computation with ProxyTLS and keeps the full JSON response option disabled. The [official extension](https://github.com/primus-labs/primus-extension/blob/153a884b62159714445f4f43c0c9ce219da41054/src/pages/Background/padoZKAttestationJSSDK/index.js#L289-L395) translates the template key to its JSON path for a range comparison. The signed response can therefore differ from the original request.
+
+- The original named resolver accepts a single matching comparison in the request format or the [flat SDK format](https://github.com/primus-labs/skills/blob/main/primus-zktls-js-sdk-dapp/references/attestation-structure.md).
+- For Binance, an empty resolver name and parser are recognized only alongside the exact expected path in both signed locations, one flat condition, a null `reveal_id`, the expected `proxytls` marker and the matching ProofLink binding. The SDK verifies the signed fields as received. ProofLink preserves those values in the reviewable statement.
+- [Primus describes comparisons as boolean results](https://docs.primuslabs.xyz/enterprise/op/). In the official extension's Binance `FIELD_RANGE` path, a passing comparison is returned to the SDK only when `balanceGreaterThanBaseValue` is the string `true` and a signature is present; a false result follows the error path (including SDK error 00104). The extension then returns the signed attestation with `data: "{}"` and the predicate in signed `attConditions`. Therefore ProofLink accepts this exact, pinned Binance conditional shape only after the installed SDK verifies its signature and the request binding, endpoint, path, threshold, operator, signer and timing all match. It never infers a pass from an unsigned result flag or from an unsigned/invalid certificate. No automatic submission occurs.
+- The on-device checker opens independently of the workspace API. On a request page it also compares the request ID, creation and expiration times, and all normalized policy fields with the open link. An imported file cannot create a server receipt.
+
 ## Validation policy
 
 - The server uses the [Primus JS SDK](https://github.com/primus-labs/zktls-js-sdk) to build and sign the request. The client calls `startAttestation`. Browser and server independently use `verifyAttestation` with a pinned production signer.
 - The signed `additionParams` bind the request ID, creation and expiry times, normalized rules, session nonce and selected source. The zero recipient means no wallet binding.
-- The implementation expects a single JSON response mapping in `reponseResolve`, the SDK's field spelling, a matching comparison and a fixed HTTPS GET with empty header and body fields. It accepts only a passing boolean or its string form under the selected key. Unexpected data and raw amounts are rejected.
+- The implementation expects a single JSON response mapping in `reponseResolve`, the SDK's field spelling, a matching comparison and a fixed HTTPS GET with empty header and body fields. For ordinary named comparisons it accepts only a passing boolean or its string form under the selected key. Binance's reviewed extension range format uses an empty `data` object; it is accepted only as the exact signed conditional shape described above, after Primus SDK signature verification. Unexpected data and raw amounts are rejected.
 - A session lives for up to five minutes. Each source can receive one signed challenge per session. The server rechecks session validity and request status before recording one receipt through a conditional write online or a SQLite transaction locally.
 - The file checker verifies a standalone signature or checks a complete export against the same source catalog. The envelope time comes from the export. Confirm server acceptance through the original workspace.
 - An attestation says nothing about whether multiple accounts belong to one person. Repeated thresholds can reveal a range. Review the request and who will receive it before sharing a result.

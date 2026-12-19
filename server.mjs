@@ -8,10 +8,9 @@ import { PrimusZKTLS } from '@primuslabs/zktls-js-sdk'
 import {
   normalize,
   validateProvider,
-  signature,
-  conditions,
+  verifiedStatement,
+  comparisonOptions,
   binding,
-  inspect,
   recipient,
 } from './app/rules.js'
 
@@ -207,11 +206,11 @@ export async function makeServer({
             .changes
         )
           fail(409, 'Already requested in this session.')
-        const params = sdk.generateRequestParams(p.template, recipient, {
-          additionParams,
-          attConditions: conditions(rule, p),
-          timeout: 120000,
-        })
+        const params = sdk.generateRequestParams(
+          p.template,
+          recipient,
+          comparisonOptions(rule, p, additionParams),
+        )
         return json({ signed: await sdk.sign(params.toJsonString()) })
       }
       const items = body.proofs
@@ -227,8 +226,12 @@ export async function makeServer({
         if (!r.rules.some((x) => x.source === source)) fail(400, 'Unexpected source.')
         if (!sql('SELECT 1 FROM issued WHERE nonce=? AND source=?').get(s.nonce, source))
           fail(400, 'No challenge issued.')
-        const safe = await inspect(proof, r, s, source, providers[source], submittedAt)
-        if (!signature(safe, sdk)) fail(422, 'Invalid Primus signature.')
+        let safe
+        try {
+          safe = await verifiedStatement(proof, r, s, source, providers[source], sdk, submittedAt)
+        } catch {
+          fail(422, 'The signed comparison could not be confirmed.')
+        }
         proofs.push({ source, proof: safe })
       }
       const rid = id()

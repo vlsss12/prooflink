@@ -30,7 +30,16 @@ import {
   ExternalLink,
 } from 'lucide'
 import QR from 'qrcode'
-import { sources, windows, normalize, inspect, signature, check, verifyReceipt } from './rules.js'
+import {
+  sources,
+  windows,
+  normalize,
+  verifiedStatement,
+  standaloneSignature,
+  check,
+  verifyReceipt,
+  ProofError,
+} from './rules.js'
 const icons = {
   Link2,
   LayoutGrid,
@@ -138,7 +147,7 @@ async function api(path, data) {
 const templates = [
   ['Trader access', 'Any one of two exchanges', 14, 1, 1000, ['binance', 'bitget']],
   ['Multi-exchange trader', 'Two exchanges required', 14, 2, 5000, ['bybit', 'bitget']],
-  ['Binance spot volume', 'One volume check', 1, 1, 100, ['binance']],
+  ['Binance spot volume', 'One volume check', 14, 1, 100, ['binance']],
   ['Trading club', 'Two of four exchanges', 30, 2, 2500, Object.keys(sources)],
 ]
 function preset(k) {
@@ -165,15 +174,17 @@ function header(page) {
 const ready = (r) =>
   config.appId &&
   (!config.consumed || session?.proofs?.length) &&
+  (!config.followUp ||
+    (r.days === 14 && r.rules.length === 1 && r.rules[0].op === '>=' && r.rules[0].value === 1)) &&
   r.rules.every((x) => config.providers[x.source])
-const pending = (source) => !config.providers?.[source]
+const pending = (source) => config.consumed || !config.providers?.[source]
 const setupNote = (r) =>
   config.consumed
-    ? 'The single live test has been reserved. Additional requests are disabled.'
+    ? 'No further live attempts are available.'
     : r.rules.some((x) => x.source === 'okx' && pending('okx'))
       ? 'OKX receipt checks are available. Live issuance has not been enabled.'
       : online
-        ? 'Live issuance is off for this request. You can check an existing file under Verify proof.'
+        ? 'Live issuance is off. Existing ProofLink receipts can be checked on this device.'
         : 'Live issuance needs dedicated Primus settings for all selected sources.'
 const active = (r) => !r.closed && Date.now() < r.expires
 const mode = (r) =>
@@ -289,6 +300,7 @@ function showRecipient(r) {
         ? button('prove-' + x.source, 'Prove', 'secondary mini', busy ? 'disabled' : '')
         : ''
   main.innerHTML = `<div class="single">${poster(r, true, buttonFor, closed ? '<p>This request has closed.</p>' : !enabled ? '<p class="warning">Preview only · ' + setupNote(r) + '</p>' : `<p>${done.length} of ${r.required} required checks complete. Proofs must be submitted within five minutes.</p>${done.length === r.required ? button('send', 'Share proof receipt', 'primary wide', busy ? 'disabled' : '') : '<p>Prove one condition at a time with the Primus extension. You review results before sharing.</p>'}`)}
+ ${!enabled ? '<section class="panel check-existing"><h2>Check a receipt</h2><p>Compare a ProofLink export with this exact request on your device. The file stays private.</p>' + filePicker(true) + '</section>' : ''}
  <p class="center">${button('privacy', icon('lock-keyhole') + 'What gets shared?', 'quiet')}</p></div>`
   render()
 }
@@ -297,9 +309,34 @@ const deadline = (promise, ms) => {
   return Promise.race([
     promise,
     new Promise((_, rej) => {
-      timer = setTimeout(() => rej(Error('Timed out')), ms)
+      timer = setTimeout(() => rej(new ProofError('The verification window timed out.')), ms)
     }),
   ]).finally(() => clearTimeout(timer))
+}
+// Never render error details returned by third-party services.
+function failureNote(error) {
+  if (error instanceof ProofError) return error.message
+  const codes = {
+    '00000': 'Primus is limiting verification requests.',
+    '00005': 'Primus could not read the signed request.',
+    '00006': 'Enable the Primus browser extension to continue.',
+    '00007': 'The exchange page was unavailable.',
+    '01000': 'The attestation timed out.',
+    '00001': 'Primus could not start. Check that its extension is available.',
+    '00002': 'The verification window timed out.',
+    '00003': 'Another verification is already running.',
+    '00004': 'Verification was cancelled.',
+    '00012': 'The Primus template is unavailable.',
+    '00013': 'Primus could not find the requested field.',
+    '00014': 'The connection timed out.',
+    '00104': 'Primus reports that the requirement was not met.',
+    '-1002003': 'The issuer has no verification quota available.',
+    '-1002004': 'The issuer’s plan has expired.',
+    '-1002005': 'The issuer has reached its verification limit.',
+  }
+  return Object.hasOwn(codes, error?.code)
+    ? codes[error.code]
+    : 'The signature, source, request or verification window could not be confirmed.'
 }
 async function prove(source) {
   const v = version,
@@ -323,10 +360,11 @@ async function prove(source) {
   try {
     const { PrimusZKTLS } = await import('@primuslabs/zktls-js-sdk')
     if (!valid()) return
-    if (!window.primus) throw Error()
+    if (!window.primus) throw new ProofError('Open the Primus extension before starting a check.')
     if (!liveSDK) {
       const sdk = new PrimusZKTLS()
       await deadline(sdk.init(config.appId, undefined, { env: 'production' }), 10000)
+      if (!valid()) return
       liveSDK = sdk
     }
     if (!valid()) return
@@ -336,21 +374,25 @@ async function prove(source) {
       session = { ...s, proofs: [] }
     }
     const s = session
+    // A hosted reservation can be spent even if the dialog is dismissed during signing.
+    if (config.hosted) config.consumed = true
     const { signed } = await api('link/' + r.id + '/sign', { nonce: s.nonce, source })
     if (!valid()) return
-    if (config.hosted) config.consumed = true
+    if (Date.now() >= s.expires || !active(r))
+      throw new ProofError('This verification window has expired.')
     const raw = await deadline(liveSDK.startAttestation(signed), 135000)
     if (!valid()) return
-    const proof = await inspect(raw, r, s, source, config.providers[source])
-    check(signature(proof, liveSDK))
+    const proof = await verifiedStatement(raw, r, s, source, config.providers[source], liveSDK)
     if (!valid()) return
     s.proofs.push({ source, proof })
     dialog.close()
-  } catch {
+  } catch (error) {
     if (valid())
       modal(
         'No proof added',
-        '<p>Check the Primus extension, account eligibility and issuer configuration. Unexpected or unverified results are discarded. ProofLink will not retry.</p>' +
+        '<p class="warning" role="alert">' +
+          esc(failureNote(error)) +
+          '</p><p>No receipt was submitted. ProofLink will not retry.</p>' +
           button('dismiss', 'Close', 'secondary'),
       )
   } finally {
@@ -379,35 +421,54 @@ async function receipt(id) {
      ),
    )
    .join('')}
+  ${proofs.some((x) => x.source === 'binance' && x.proof?.data === '{}') ? '<p>Primus signed the Binance volume condition. The exact volume stays private.</p>' : ''}
  <p>Each signature and condition was checked against its assigned source. This receipt does not establish identity or current eligibility.</p>
  <div class="actions">${button('download', icon('download') + 'Export', 'secondary') + button('shareReceipt', 'Share receipt', 'primary')}</div></div>`
   render()
 }
+function filePicker(receiptOnly = false) {
+  return `<label class="drop">${icon('file-up')}<strong>${receiptOnly ? 'Choose receipt' : 'Choose a JSON file'}</strong><small>${receiptOnly ? 'ProofLink export' : 'Primus attestation or ProofLink export'} · <span>Up to 256&nbsp;KB</span></small><input type="file" id="proof" accept=".json,application/json"></label>
+   <div id="result" role="status" aria-live="polite" aria-atomic="true"></div>`
+}
 function verifier() {
-  main.innerHTML = `<div class="single panel"><h1>Verify a proof</h1><p>Check a Primus zkTLS signature on this device. The file stays in your browser.</p>
- <label class="drop">${icon('file-up')}<strong>Choose a JSON file</strong><small>Primus attestation or ProofLink export · Up to 256 KB</small><input type="file" id="proof" accept=".json,application/json"></label>
- <div aria-live="polite" id="result"></div><p>A single attestation checks the signature only. ProofLink exports also check the original conditions. Neither establishes account ownership or current eligibility.</p></div>`
+  main.innerHTML = `<div class="single panel verifier"><div class="local-label">${icon('lock-keyhole')} On this device</div>
+    <h1>Verify a proof</h1><p>Check a signature with the Primus zkTLS SDK. Your file stays in this browser.</p>
+    ${filePicker()}
+    <p>Standalone files show signature status. A signed Binance threshold needs an open request and a matching proof receipt.</p>
+    <div class="scope"><h2>${icon('fingerprint')} What gets checked</h2>
+    <p><strong>Primus attestation</strong> · Signature, production signer and supported Binance conditions.</p>
+    <p><strong>ProofLink receipt</strong> · Signatures, sources, thresholds and the original request at the recorded time.</p>
+    <small>Neither file proves who owns an account or whether they still qualify.</small></div></div>`
   render()
 }
 async function verifyFile(file) {
   const output = $('#result'),
+    expected = current,
     scan = ++fileVersion
+  const valid = () => scan === fileVersion && output.isConnected
   output.textContent = 'Checking signature…'
   try {
-    check(file.size <= 262144)
+    if (!file.size || file.size > 262144)
+      throw new ProofError('Choose a nonempty JSON file up to 256 KB.')
     const data = JSON.parse(await file.text())
-    const { PrimusZKTLS } = await import('@primuslabs/zktls-js-sdk')
-    const sdk = new PrimusZKTLS()
+    if (!valid()) return
     const isBundle = Object.hasOwn(data, 'proofs')
-    if (isBundle) await verifyReceipt(data, sdk)
-    else check(signature(data, sdk))
-    if (scan !== fileVersion) return
-    const label = isBundle ? 'Signatures and request conditions match' : 'Valid Primus signature'
-    output.innerHTML = '<div class="passed">' + icon('shield-check') + label + '</div>'
+    if (expected && !isBundle)
+      throw new ProofError(
+        'Choose a ProofLink receipt. A standalone signature cannot confirm this request.',
+      )
+    const { PrimusZKTLS } = await import('@primuslabs/zktls-js-sdk')
+    if (!valid()) return
+    const sdk = new PrimusZKTLS()
     if (isBundle) {
+      await verifyReceipt(data, sdk, expected)
+      if (!valid()) return
       const request = normalize(data.request)
-      output.innerHTML +=
-        '<p>' +
+      output.innerHTML =
+        '<div class="passed">' +
+        icon('shield-check') +
+        (expected ? 'Receipt matches this request' : 'Signatures and request conditions match') +
+        '</div><p>' +
         esc(request.name) +
         ' · ' +
         mode(request) +
@@ -420,12 +481,33 @@ async function verifyFile(file) {
             ),
           )
           .join('') +
-        '<p>Checked against the time recorded in the file. Submission and current status are unconfirmed.</p>'
+        '<p>Checked at the time recorded in the file. Server acceptance and current status are unconfirmed.</p>'
+    } else {
+      const kind = standaloneSignature(data, sdk)
+      if (!valid()) return
+      output.innerHTML =
+        '<div class="signature-only">' +
+        icon('fingerprint') +
+        'Valid Primus signature</div>' +
+        '<p class="warning">' +
+        (kind === 'binance-condition'
+          ? 'Primus-signed Binance volume threshold. The exact volume is hidden.'
+          : kind === 'undisclosed'
+            ? 'No passing comparison was confirmed. The threshold is unconfirmed.'
+            : 'Signature valid. The comparison was not checked against a request.') +
+        '</p>'
     }
     render()
-  } catch {
-    if (scan === fileVersion)
-      output.textContent = 'Cannot verify. Check the file format and Primus signature.'
+  } catch (error) {
+    if (valid())
+      output.innerHTML =
+        '<p class="warning">Cannot verify. ' +
+        esc(
+          error instanceof ProofError
+            ? error.message
+            : 'Check the file format, request and Primus signature.',
+        ) +
+        '</p>'
   }
 }
 function pick(i) {
@@ -453,7 +535,7 @@ function pick(i) {
         .join('') || '',
   )
 }
-const details = `<p>ProofLink asks Primus for a yes/no comparison. The SDK runs through your browser extension. If the result includes a raw amount, ProofLink rejects it locally.</p><p>Sharing saves the passing signed statements, source, threshold, timestamps and request reference in this workspace. Anyone with the receipt link can read those details. Avoid personal information in titles.</p><p>Separate checks can concern different accounts. This tool does not prove that they belong to the same person.</p>`
+const details = `<p>Primus checks a trading threshold through its browser extension. A signed Binance comparison can keep the exact volume private. ProofLink rejects raw amounts locally.</p><p>Sharing saves the passing signed statements, source, threshold, timestamps and request reference in this workspace. Anyone with the receipt link can read those details. Avoid personal information in titles.</p><p>Separate checks can concern different accounts. This tool does not prove that they belong to the same person.</p>`
 async function act(action, el) {
   const [a, i, k] = action.split('-')
   switch (a) {
@@ -469,7 +551,7 @@ async function act(action, el) {
         online ? 'Web workspace' : 'Local workspace',
         `<p>${online ? 'Requests are stored privately. Anyone with a link can read its contents.' : 'Requests stay on this computer.'} Only the browser that created a request can manage it.</p><p>${
           config.consumed
-            ? 'The single live test has been reserved. No additional attempts are available.'
+            ? 'No further live attempts are available.'
             : config.appId
               ? 'Issuer configured for ' +
                 Object.keys(config.providers)
@@ -602,7 +684,7 @@ async function act(action, el) {
       if (!busy)
         modal(
           'Prove with ' + sources[i][0],
-          `<p>${requirement(current.rules.find((x) => x.source === i))}</p><p>Primus will check your signed-in account through its browser extension. This can use the issuer’s quota. Only a passing condition can be shared.</p>${button('start-' + i, 'Continue to Primus', 'primary')}`,
+          `<p>${requirement(current.rules.find((x) => x.source === i))}</p>${config.followUp ? '<p><strong>One attempt remaining.</strong> Sign in to Binance in this Chrome profile before continuing. A cancelled or failed check uses this attempt.</p>' : ''}<p>Primus will check your signed-in account through its browser extension. This can use the issuer’s quota. Only a passing condition can be shared.</p>${button('start-' + i, 'Continue to Primus', 'primary')}`,
         )
       break
     case 'start':
@@ -610,6 +692,12 @@ async function act(action, el) {
       break
     case 'send': {
       const v = version
+      if (!session || session.expires <= Date.now() || !active(current)) {
+        session = null
+        showRecipient(current)
+        toast('The verification window has expired. No receipt was submitted.')
+        break
+      }
       el.disabled = true
       try {
         const r = await api('link/' + current.id + '/submit', {
@@ -626,6 +714,10 @@ async function act(action, el) {
 }
 async function route() {
   const v = ++version
+  ++fileVersion
+  clearTimeout(noteTimer)
+  $('#toast').classList.remove('on')
+  $('#toast').textContent = ''
   dialog.close()
   busy = false
   session = null
@@ -636,6 +728,11 @@ async function route() {
   main.innerHTML = '<div class="spinner"></div>'
   window.scrollTo(0, 0)
   try {
+    // Checking a local file must not depend on the hosted issuer or storage.
+    if (page === 'verify') {
+      verifier()
+      return
+    }
     const settings = await api('config')
     if (v !== version) return
     config = settings
@@ -647,8 +744,7 @@ async function route() {
         links = data
         management()
       }
-    } else if (page === 'verify') verifier()
-    else if (page === 'r' || page === 'receipt') {
+    } else if (page === 'r' || page === 'receipt') {
       check(/^[a-f0-9]{40}$/.test(id), 'Invalid link.')
       if (page === 'r') {
         const r = await api('link/' + id)
@@ -685,7 +781,11 @@ document.addEventListener('click', (e) => {
 main.addEventListener('input', (e) => {
   const t = e.target
   if (t.id === 'proof') {
-    if (t.files.length) verifyFile(t.files[0])
+    if (t.files.length) {
+      const file = t.files[0]
+      t.value = ''
+      verifyFile(file)
+    }
     return
   }
   if (t.id === 'title') draft.name = t.value
