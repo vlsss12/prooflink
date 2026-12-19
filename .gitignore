@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env*
+.local/
+*.sqlite*
+tools/render
+test/*.png
+test/*.webp
+.DS_Store
+*.log
+*.local.json
+playwright-report/
+test-results/
